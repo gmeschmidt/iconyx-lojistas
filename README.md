@@ -21,6 +21,7 @@ As credenciais de administrador vão em `ADMIN_USER` e `ADMIN_PASS`.
 ```bash
 node tools/portal.mjs add <usuario> "<Nome da loja>" [senha] [--clubes=coritiba,palmeiras]
 node tools/portal.mjs clubes <usuario> todos|coritiba,palmeiras
+node tools/portal.mjs 3d <usuario> sim|nao                # libera ou esconde as embalagens em 3D
 node tools/portal.mjs desativar|ativar <usuario>
 node tools/portal.mjs senha <usuario> [nova]
 node tools/portal.mjs remove <usuario>

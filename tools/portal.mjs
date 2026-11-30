@@ -14,6 +14,7 @@
 // Comandos (credenciais de admin em ADMIN_USER / ADMIN_PASS):
 //   node tools/portal.mjs add <usuario> "<Nome da loja>" [senha] [--clubes=id1,id2]
 //   node tools/portal.mjs clubes <usuario> todos|id1,id2      define os clubes liberados
+//   node tools/portal.mjs 3d <usuario> sim|nao                 libera ou esconde as embalagens em 3D
 //   node tools/portal.mjs desativar|ativar <usuario>
 //   node tools/portal.mjs senha <usuario> [nova]               redefine a senha (gera se omitida)
 //   node tools/portal.mjs remove <usuario>
@@ -81,21 +82,23 @@ function genPass() {
 
 // ---------- acessos ----------
 // admin: { A, k0, clubes: { clubeId: { ref, k } } }
-function grantFor(admin, clubes) {
+function grantFor(admin, clubes, v3d) {
   const ids = clubes === "todos" ? Object.keys(admin.clubes) : clubes.filter((id) => admin.clubes[id]);
   const out = {};
   for (const id of ids) out[admin.clubes[id].ref] = admin.clubes[id].k;
-  return { k0: admin.k0, todos: clubes === "todos", clubes: out };
+  return { k0: admin.k0, todos: clubes === "todos", clubes: out, v3d: !!v3d };
 }
-async function buildEntry({ usuario, senha, nome, papel, u, ativo, clubes, extra }, admin, old) {
+async function buildEntry({ usuario, senha, nome, papel, u, ativo, clubes, v3d, extra }, admin, old) {
   const e = old ? { ...old } : { id: await userId(usuario) };
   if (senha) {
     const salt = rand(16);
     const box = await seal(await passKey(usuario, senha, salt), { u, nome, papel, usuario: normUser(usuario), ...(extra || {}) });
     Object.assign(e, { salt: b64(salt), iters: ITERS, iv: box.iv, ct: box.ct });
   }
-  e.adm = await seal(admin.A, { usuario: normUser(usuario), nome, papel, u, ativo, clubes, atualizado: new Date().toISOString().slice(0, 10) });
-  e.grant = ativo ? await seal(u, grantFor(admin, clubes)) : null;
+  // v3d: libera a seção "Embalagens em 3D" (o admin sempre vê)
+  if (papel === "admin") v3d = true;
+  e.adm = await seal(admin.A, { usuario: normUser(usuario), nome, papel, u, ativo, clubes, v3d: !!v3d, atualizado: new Date().toISOString().slice(0, 10) });
+  e.grant = ativo ? await seal(u, grantFor(admin, clubes, v3d)) : null;
   return e;
 }
 async function adminUnlock(acessos) {
@@ -187,19 +190,21 @@ async function main() {
     }
     case "add": {
       const [user, nome, senha] = a;
-      if (!user || !nome) throw new Error('Uso: node tools/portal.mjs add <usuario> "<Nome da loja>" [senha] [--clubes=id1,id2]');
+      if (!user || !nome) throw new Error('Uso: node tools/portal.mjs add <usuario> "<Nome da loja>" [senha] [--clubes=id1,id2] [--3d]');
       const acessos = readJSON(ACESSOS);
       const admin = await adminUnlock(acessos);
       const id = await userId(user);
       if (acessos.entradas.some((x) => x.id === id)) throw new Error("Esse usuário já existe.");
       const pass = senha || genPass();
       const clubes = parseClubes(flags.clubes);
-      acessos.entradas.push(await buildEntry({ usuario: user, senha: pass, nome, papel: "lojista", u: newKey(), ativo: true, clubes }, admin));
+      const v3d = "3d" in flags;
+      acessos.entradas.push(await buildEntry({ usuario: user, senha: pass, nome, papel: "lojista", u: newKey(), ativo: true, clubes, v3d }, admin));
       writeJSON(ACESSOS, acessos);
-      console.log(`Lojista cadastrado\n  loja:    ${nome}\n  usuário: ${normUser(user)}\n  senha:   ${pass}\n  clubes:  ${clubes === "todos" ? "todos" : clubes.join(", ")}`);
+      console.log(`Lojista cadastrado\n  loja:    ${nome}\n  usuário: ${normUser(user)}\n  senha:   ${pass}\n  clubes:  ${clubes === "todos" ? "todos" : clubes.join(", ")}\n  3D:      ${v3d ? "liberado" : "escondido"}`);
       break;
     }
     case "clubes":
+    case "3d":
     case "ativar":
     case "desativar":
     case "senha": {
@@ -209,13 +214,14 @@ async function main() {
       if (info.papel === "admin") throw new Error("Use outro caminho para mexer no acesso de admin.");
       let senha;
       if (cmd === "clubes") info.clubes = parseClubes(a[1]);
+      if (cmd === "3d") { if (!/^(sim|nao|não)$/.test(a[1] || "")) throw new Error("Uso: node tools/portal.mjs 3d <usuario> sim|nao"); info.v3d = a[1] === "sim"; }
       if (cmd === "ativar") info.ativo = true;
       if (cmd === "desativar") info.ativo = false;
       if (cmd === "senha") senha = a[1] || genPass();
       const ne = await buildEntry({ ...info, senha }, admin, e);
       acessos.entradas = acessos.entradas.map((x) => (x.id === e.id ? ne : x));
       writeJSON(ACESSOS, acessos);
-      console.log(`${info.usuario}: ${info.ativo ? "ativo" : "desativado"} · clubes: ${info.clubes === "todos" ? "todos" : info.clubes.join(", ")}${senha ? " · nova senha: " + senha : ""}`);
+      console.log(`${info.usuario}: ${info.ativo ? "ativo" : "desativado"} · clubes: ${info.clubes === "todos" ? "todos" : info.clubes.join(", ")} · 3D: ${info.v3d ? "sim" : "não"}${senha ? " · nova senha: " + senha : ""}`);
       break;
     }
     case "remove": {
@@ -232,7 +238,7 @@ async function main() {
       const acessos = readJSON(ACESSOS);
       const admin = await adminUnlock(acessos);
       for (const { info } of await readUsers(acessos, admin)) {
-        console.log(`${info.papel === "admin" ? "[admin] " : ""}${info.usuario} · ${info.nome} · ${info.ativo ? "ativo" : "DESATIVADO"} · ${info.clubes === "todos" ? "todos os clubes" : info.clubes.join(", ")}`);
+        console.log(`${info.papel === "admin" ? "[admin] " : ""}${info.usuario} · ${info.nome} · ${info.ativo ? "ativo" : "DESATIVADO"} · ${info.clubes === "todos" ? "todos os clubes" : info.clubes.join(", ")} · 3D: ${info.v3d || info.papel === "admin" ? "sim" : "não"}`);
       }
       break;
     }

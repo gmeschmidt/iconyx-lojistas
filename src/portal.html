@@ -229,6 +229,7 @@
   .pill.on { color: #1c7a4a; border-color: #1c7a4a; }
   .pill.off { color: #c0362c; border-color: #c0362c; }
   .pill.adm { color: var(--mute); border-color: var(--line); }
+  .pills { display: inline-flex; flex-wrap: wrap; gap: 6px; }
   .pclubs { display: flex; flex-wrap: wrap; gap: 6px; }
   .pclub { appearance: none; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; font: 500 12px/1 var(--sans); color: var(--ink); background: var(--bg); border: 1px solid var(--line); padding: 7px 10px 7px 7px; }
   .pclub img { width: 18px; height: 18px; object-fit: contain; }
@@ -325,7 +326,7 @@
   <main class="wrap">
     <section class="sec panel" id="panel" aria-labelledby="panelHead" hidden>
       <div class="sec-head"><h2 class="wide" id="panelHead">Acessos de lojistas</h2><span class="label" id="panelCount"></span></div>
-      <p class="panel-intro">Ative ou desative cada loja e escolha quais clubes ela pode ver. As mudanças só valem para os lojistas depois de <b>Publicar alterações</b>. A publicação leva cerca de um minuto.</p>
+      <p class="panel-intro">Ative ou desative cada loja, escolha quais clubes ela pode ver e se ela vê as embalagens em 3D. As mudanças só valem para os lojistas depois de <b>Publicar alterações</b>. A publicação leva cerca de um minuto.</p>
       <div id="panelMsg" class="pmsg" role="status" aria-live="polite" hidden></div>
       <div id="panelList" class="plist"></div>
       <form id="newForm" class="pnew" novalidate>
@@ -336,6 +337,7 @@
           <label class="field"><span>Senha (opcional)</span><input id="newPass" type="text" autocomplete="off" spellcheck="false" placeholder="Deixe vazio para gerar"></label>
         </div>
         <div class="pclubs" id="newClubes"></div>
+        <label class="remember"><input id="newV3d" type="checkbox"> Liberar as embalagens em 3D (para lojas com site ou e-commerce)</label>
         <div class="acts"><button class="btn btn--ink" type="submit">Adicionar lojista</button></div>
       </form>
       <div class="ppub">
@@ -460,6 +462,8 @@
     if (!e.grant) return { erro: "Este acesso está desativado. Fale com o seu contato comercial na ICONYX." };
     var g;
     try { g = await openBox(sess.u, e.grant); } catch (err) { return { erro: "Este acesso mudou. Entre de novo com o seu usuário e a sua senha." }; }
+    // A seção de embalagens em 3D só aparece para quem o admin liberou (o admin sempre vê).
+    sess.v3d = !!g.v3d || sess.papel === "admin";
     return { sessao: sess, conteudo: await loadContent(g) };
   }
 
@@ -612,7 +616,7 @@
     res = res.map(function (r) { return r.tipo === "imagens" && fotoProd ? Object.assign({}, r, { imagem: fotoProd }) : r; });
     html += '<section class="sec" aria-labelledby="secRes"><div class="sec-head"><h2 class="wide" id="secRes">Para baixar</h2><span class="label">Arquivos oficiais da linha ' + esc(c.nome) + " ICONYX</span></div>" +
       (res.length ? '<div class="tiles">' + res.map(function (r) { return tile(r); }).join("") + "</div>" : '<div class="empty">Os materiais deste clube estão em preparação.</div>') + "</section>";
-    var m3d = prods.filter(function (p) { return p.modelo3d; });
+    var m3d = SESSION && SESSION.v3d ? prods.filter(function (p) { return p.modelo3d; }) : [];
     if (m3d.length) {
       var first = m3d.filter(function (p) { return p.id === "estadio-premium"; })[0] || m3d[0];
       html += '<section class="sec" aria-labelledby="sec3d"><div class="sec-head"><h2 class="wide" id="sec3d">Embalagens em 3D</h2><span class="label">' + m3d.length + (m3d.length === 1 ? " caixa" : " caixas") + " · para incorporar no seu site</span></div>" +
@@ -847,9 +851,10 @@
       if (inf.papel === "admin") return '<div class="prow"><div class="prow-top"><div><b>' + esc(inf.nome) + '</b><span class="label">' + esc(inf.usuario) + '</span></div><span class="pill adm">Administrador · vê tudo</span></div></div>';
       return '<div class="prow' + (inf.ativo ? "" : " off") + (isDirty(x) ? " dirty" : "") + '" data-u="' + i + '">' +
         '<div class="prow-top"><div><b>' + esc(inf.nome) + '</b><span class="label">' + esc(inf.usuario) + (x.novo ? " · novo" : "") + (isDirty(x) && !x.novo ? " · alterado" : "") + "</span></div>" +
-        '<span class="pill ' + (inf.ativo ? "on" : "off") + '">' + (inf.ativo ? "Ativo" : "Desativado") + "</span></div>" +
+        '<span class="pills"><span class="pill ' + (inf.v3d ? "on" : "adm") + '">' + (inf.v3d ? "Caixas 3D" : "Sem caixas 3D") + '</span><span class="pill ' + (inf.ativo ? "on" : "off") + '">' + (inf.ativo ? "Ativo" : "Desativado") + "</span></span></div>" +
         '<div class="pclubs">' + clubChips(inf.clubes, 'data-uc="' + i + '"') + "</div>" +
         '<div class="acts"><button type="button" class="btn btn--line" data-act="ativo" data-i="' + i + '">' + (inf.ativo ? "Desativar acesso" : "Ativar acesso") + "</button>" +
+        '<button type="button" class="btn btn--line" data-act="v3d" data-i="' + i + '" aria-pressed="' + !!inf.v3d + '">' + (inf.v3d ? "Esconder caixas 3D" : "Liberar caixas 3D") + "</button>" +
         '<button type="button" class="btn btn--line" data-act="senha" data-i="' + i + '">Gerar nova senha</button>' +
         '<button type="button" class="btn btn--line" data-act="remover" data-i="' + i + '">Remover</button></div></div>';
     }).join("");
@@ -878,6 +883,7 @@
     if (!b) return;
     var u = ADM.users[+b.getAttribute("data-i")], act = b.getAttribute("data-act");
     if (act === "ativo") u.info.ativo = !u.info.ativo;
+    if (act === "v3d") u.info.v3d = !u.info.v3d;
     if (act === "senha") { u.novaSenha = genPass(); panelMsg("Nova senha de <b>" + esc(u.info.nome) + "</b>: <code>" + esc(u.novaSenha) + "</code>\nAnote antes de publicar. A senha antiga para de funcionar quando você publicar."); }
     if (act === "remover") {
       if (b.getAttribute("data-confirm") !== "1") { b.setAttribute("data-confirm", "1"); b.textContent = "Confirmar remoção"; return; }
@@ -893,7 +899,7 @@
     if (NEW_SEL !== "todos" && !NEW_SEL.length) { panelMsg("Escolha pelo menos um clube para o lojista.", true); return; }
     var id = await userId(usuario);
     if (ADM.users.some(function (x) { return !x.removido && x.e.id === id; })) { panelMsg("Já existe um acesso com o usuário <b>" + esc(usuario) + "</b>.", true); return; }
-    var info = { usuario: usuario, nome: nome, papel: "lojista", u: b64(rand(32)), ativo: true, clubes: NEW_SEL };
+    var info = { usuario: usuario, nome: nome, papel: "lojista", u: b64(rand(32)), ativo: true, clubes: NEW_SEL, v3d: $("newV3d").checked };
     ADM.users.push({ e: { id: id }, info: info, orig: "", novo: true, novaSenha: senha });
     panelMsg("Lojista <b>" + esc(nome) + "</b> adicionado.\nUsuário: <code>" + esc(usuario) + "</code> · Senha: <code>" + esc(senha) + "</code>\nAnote os dados e clique em Publicar alterações para liberar o acesso.");
     $("newForm").reset(); NEW_SEL = "todos"; renderPanel();
@@ -918,7 +924,7 @@
       if (inf.ativo) {
         var ids = inf.clubes === "todos" ? Object.keys(SESSION.clubes) : inf.clubes, map = {};
         ids.forEach(function (id) { var c = SESSION.clubes[id]; if (c) map[c.ref] = c.k; });
-        e.grant = await sealBox(inf.u, { k0: SESSION.k0, todos: inf.clubes === "todos", clubes: map });
+        e.grant = await sealBox(inf.u, { k0: SESSION.k0, todos: inf.clubes === "todos", clubes: map, v3d: !!inf.v3d });
       } else e.grant = null;
       out.push(e);
     }
