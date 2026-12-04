@@ -261,6 +261,22 @@ async function main() {
       console.log(novos + " acessos receberam token; cadastrados no servidor: " + (await syncApi(acessos, admin)));
       break;
     }
+    case "migrar-banco": {
+      // Uma vez só: copia as contas (com as senhas como estão) e as chaves de conteúdo para o banco.
+      const acessos = readJSON(ACESSOS);
+      const admin = await adminUnlock(acessos);
+      const users = await readUsers(acessos, admin);
+      const eu = users.find((x) => x.e.id === admin.entry.id);
+      if (!eu || !eu.info.api) throw new Error("O admin não tem token de API. Rode antes: node tools/portal.mjs api");
+      const contas = users.map(({ e, info }) => ({ id: e.id, usuario: info.usuario, nome: info.nome, papel: info.papel, ativo: info.ativo, clubes: info.clubes, v3d: info.papel === "admin" || !!info.v3d,
+        senha: { tipo: "caixa", salt: e.salt, iters: e.iters, iv: e.iv, ct: e.ct } }));
+      const chaves = { _comum: { ref: "_comum", k: admin.k0 }, ...admin.clubes };
+      const r = await fetch(API_BASE + "/api/admin/migrar", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${eu.e.id}.${eu.info.api}` }, body: JSON.stringify({ contas, chaves }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error("Migração recusada: " + (j.erro || r.status));
+      console.log(`Migradas ${j.contas} contas e ${j.chaves} chaves para o banco.`);
+      break;
+    }
     case "remove": {
       const acessos = readJSON(ACESSOS);
       const admin = await adminUnlock(acessos);
