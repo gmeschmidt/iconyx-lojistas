@@ -352,7 +352,7 @@
   <main class="wrap">
     <section class="sec panel" id="panel" aria-labelledby="panelHead" hidden>
       <div class="sec-head"><h2 class="wide" id="panelHead">Acessos de lojistas</h2><span class="label" id="panelCount"></span></div>
-      <p class="panel-intro">Ative ou desative cada loja, escolha quais clubes ela pode ver e se ela vê as embalagens em 3D. As mudanças só valem para os lojistas depois de <b>Publicar alterações</b>. A publicação leva cerca de um minuto.</p>
+      <p class="panel-intro">Ative ou desative cada loja, escolha quais clubes ela pode ver e se ela vê as embalagens em 3D. As mudanças valem para os lojistas assim que você clica em <b>Salvar alterações</b>.</p>
       <div id="panelMsg" class="pmsg" role="status" aria-live="polite" hidden></div>
       <div id="panelList" class="plist"></div>
       <div class="usage" id="usage" hidden></div>
@@ -368,14 +368,7 @@
         <div class="acts"><button class="btn btn--ink" type="submit">Adicionar lojista</button></div>
       </form>
       <div class="ppub">
-        <div class="ppub-row">
-          <label class="field"><span>Token do GitHub</span><input id="ghToken" type="password" autocomplete="off" spellcheck="false" placeholder="github_pat_…"></label>
-          <label class="remember"><input id="ghRemember" type="checkbox"> Lembrar neste navegador</label>
-        </div>
-        <div class="acts"><button class="btn btn--ink" type="button" id="pubBtn" disabled>Publicar alterações</button><button class="btn btn--line" type="button" id="discardBtn" disabled>Descartar</button><span class="label" id="pendCount"></span></div>
-        <details class="phelp"><summary class="label">Como gerar o token</summary>
-          <p>No GitHub: <b>Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token</b>. Em <b>Repository access</b>, escolha só <b>iconyx-lojistas</b>; em <b>Permissions → Contents</b>, marque <b>Read and write</b>. O token fica só neste navegador e é usado apenas para salvar a lista de acessos.</p>
-        </details>
+        <div class="acts"><button class="btn btn--ink" type="button" id="pubBtn" disabled>Salvar alterações</button><button class="btn btn--line" type="button" id="discardBtn" disabled>Descartar</button><span class="label" id="pendCount"></span></div>
       </div>
     </section>
 
@@ -420,7 +413,7 @@
 (function () {
   "use strict";
   var DATA = JSON.parse(document.getElementById("payload").textContent);
-  var SS_KEY = "iconyx-lojista-sessao";
+  var SS_KEY = "iconyx-lojista-sessao-v2";
   var enc = new TextEncoder(), dec = new TextDecoder();
   var $ = function (id) { return document.getElementById(id); };
 
@@ -461,14 +454,6 @@
     var ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv: iv }, key, enc.encode(JSON.stringify(obj)));
     return { iv: b64(iv), ct: b64(new Uint8Array(ct)) };
   }
-  // Lista de acessos: no site, lê o acessos.json publicado (o painel de admin atualiza esse arquivo);
-  // no Artifact, usa a cópia embutida.
-  var ACESSOS = DATA.acessos;
-  function loadAcessos() {
-    return fetch("acessos.json?t=" + Date.now(), { cache: "no-store" }).then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (j) { if (j && j.entradas) ACESSOS = j; return ACESSOS; }, function () { return ACESSOS; });
-  }
-  function entryById(id) { return ACESSOS.entradas.filter(function (x) { return x.id === id; })[0] || null; }
   // Abre o "comum" e só os clubes cujas chaves estão no grant.
   async function loadContent(grant) {
     var comum = await openBox(grant.k0, DATA.conteudo.comum);
@@ -481,24 +466,30 @@
     return comum;
   }
   // Resultado: { ok, sessao, conteudo } ou { erro }
-  async function login(u, p) {
-    await loadAcessos();
-    var id = await userId(u), e = entryById(id);
-    if (!e) return { erro: "Usuário ou senha incorretos. Confira e tente de novo." };
+  /* Login e sessão: conferidos no servidor (/api/login e /api/sessao). O servidor devolve as chaves
+     dos clubes liberados para a conta; o conteúdo continua cifrado no site. */
+  async function pedir(url, opts) {
     var r;
-    try { r = await openBox(await passKey(u, p, unb64(e.salt), e.iters), e); } catch (err) { return { erro: "Usuário ou senha incorretos. Confira e tente de novo." }; }
-    return entrar(Object.assign({ id: id }, r));
+    try { r = await fetch(url, Object.assign({ cache: "no-store" }, opts)); } catch (e) { return { status: 0, json: {} }; }
+    var j = {}; try { j = await r.json(); } catch (e) {}
+    return { status: r.status, json: j };
   }
-  async function entrar(sess) {
-    var e = entryById(sess.id);
-    if (!e) return { erro: "Este acesso não existe mais. Fale com o seu contato comercial na ICONYX." };
-    if (!e.grant) return { erro: "Este acesso está desativado. Fale com o seu contato comercial na ICONYX." };
-    var g;
-    try { g = await openBox(sess.u, e.grant); } catch (err) { return { erro: "Este acesso mudou. Entre de novo com o seu usuário e a sua senha." }; }
-    // A seção de embalagens em 3D só aparece para quem o admin liberou (o admin sempre vê).
-    sess.v3d = !!g.v3d || sess.papel === "admin";
-    sess.api = g.api || null;
+  async function montar(token, j) {
+    var c = j.conta, g = j.grant;
+    var sess = { token: token, id: c.id, nome: c.nome, papel: c.papel, usuario: c.usuario, v3d: !!g.v3d };
+    if (c.papel === "admin") sess.chaves = g.chaves;
     return { sessao: sess, conteudo: await loadContent(g) };
+  }
+  async function login(u, p) {
+    var r = await pedir("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ usuario: u, senha: p }) });
+    if (r.status === 200 && r.json.token) return montar(r.json.token, r.json);
+    return { erro: r.status === 0 ? "Sem conexão com o portal. Confira a internet e tente de novo." : (r.json.erro || "Não foi possível entrar agora. Tente de novo.") };
+  }
+  // Restaura a sessão salva neste aparelho (o servidor confere se ela ainda vale e se a conta segue ativa).
+  async function entrar(salva) {
+    var r = await pedir("/api/sessao", { headers: { Authorization: "Bearer " + salva.token } });
+    if (r.status === 200) return montar(salva.token, r.json);
+    return { erro: r.status === 0 ? "Sem conexão com o portal. Confira a internet e tente de novo." : (r.json.erro || "Sessão encerrada. Entre de novo."), rede: r.status === 0 };
   }
 
   /* ---------- Sessão ---------- */
@@ -532,9 +523,9 @@
     login(uEl.value, pEl.value).then(function (r) {
       if (r.erro) { fail(r.erro); return; }
       // Admin: a sessão (com as chaves de administração) fica só nesta aba.
-      saveSession(r.sessao, r.sessao.papel === "admin" ? false : $("gateRemember").checked);
+      saveSession({ token: r.sessao.token }, r.sessao.papel === "admin" ? false : $("gateRemember").checked);
       start(r.sessao, r.conteudo);
-    }).catch(function () { fail("Não foi possível validar o acesso neste navegador. Tente de novo."); });
+    }).catch(function () { fail("Não foi possível abrir o portal neste navegador. Tente de novo."); });
   });
   if (!window.crypto || !crypto.subtle) {
     errEl.textContent = "Este navegador não permite abrir o portal. Use uma versão atualizada do Chrome, Safari ou Edge.";
@@ -803,6 +794,7 @@
     else copyText(p[what] || "", b, art.querySelector('[data-text="' + what + '"]'));
   });
   $("logoutBtn").addEventListener("click", function () {
+    if (SESSION && SESSION.token) fetch("/api/sessao", { method: "DELETE", headers: { Authorization: "Bearer " + SESSION.token }, keepalive: true }).catch(function () {});
     clearSession();
     CONTENT = null; current = null; SESSION = null; ADM = null; setClubVars(null);
     $("app").hidden = true; $("gate").hidden = false;
@@ -832,8 +824,8 @@
   var API_ON = location.protocol === "https:" && !/claude/i.test(location.hostname);
   var NOVO_DIAS = 30, VISTOS = {}, NOVOS = [];
   function apiCall(path, body) {
-    if (!API_ON || !SESSION || !SESSION.api) return Promise.resolve(null);
-    var h = { Authorization: "Bearer " + SESSION.id + "." + SESSION.api };
+    if (!API_ON || !SESSION || !SESSION.token) return Promise.resolve(null);
+    var h = { Authorization: "Bearer " + SESSION.token };
     if (body) h["Content-Type"] = "application/json";
     return fetch("/api/" + path, { method: body ? "POST" : "GET", headers: h, body: body ? JSON.stringify(body) : undefined, keepalive: !!body, cache: "no-store" })
       .then(function (r) { return r.ok ? r.json() : null; }, function () { return null; });
@@ -908,20 +900,26 @@
 
   /* ---------- Painel de acessos (só admin) ---------- */
   var ADM = null; // { users: [ { e, info, orig, novaSenha?, removido?, novo? } ], clubesInfo: [ {id,nome,escudo} ] }
-  var GH_KEY = "iconyx-admin-gh";
   function clubesAdmin() {
     // O admin vê todos os clubes; ids na ordem do portal.
     return CONTENT.clubes.map(function (c) { return { id: c.id, nome: c.nome, escudo: c.escudo }; });
   }
-  async function loadPanel() {
-    await loadAcessos();
-    var users = [];
-    for (var i = 0; i < ACESSOS.entradas.length; i++) {
-      var e = ACESSOS.entradas[i], info = await openBox(SESSION.A, e.adm);
-      users.push({ e: e, info: info, orig: JSON.stringify(info) });
-    }
+  async function adminApi(metodo, corpo) {
+    var r = await pedir("/api/admin/contas", { method: metodo, headers: { Authorization: "Bearer " + SESSION.token, "Content-Type": "application/json" }, body: corpo ? JSON.stringify(corpo) : undefined });
+    if (r.status === 401) throw new Error("A sua sessão de admin terminou. Saia e entre de novo.");
+    if (r.status !== 200 && r.status !== 207) throw new Error(r.status === 0 ? "Sem conexão com o portal. Tente de novo." : (r.json.erro || "O servidor não aceitou o pedido."));
+    return r.json;
+  }
+  function usarContas(contas) {
+    var users = contas.map(function (c) {
+      var info = { usuario: c.usuario, nome: c.nome, papel: c.papel, ativo: c.ativo, clubes: c.clubes, v3d: !!c.v3d };
+      return { e: { id: c.id }, info: info, orig: JSON.stringify(info) };
+    });
     users.sort(function (a, b) { return (a.info.papel === "admin" ? -1 : 0) - (b.info.papel === "admin" ? -1 : 0) || a.info.nome.localeCompare(b.info.nome); });
     ADM = { users: users, clubesInfo: clubesAdmin() };
+  }
+  async function loadPanel() {
+    usarContas((await adminApi("GET")).contas);
     renderPanel();
   }
   function genPass() {
@@ -965,7 +963,7 @@
     }).join("");
     $("newClubes").innerHTML = clubChips(NEW_SEL, "data-nc");
     var n = pending();
-    $("pendCount").textContent = n ? n + (n === 1 ? " alteração não publicada" : " alterações não publicadas") : "Nada para publicar";
+    $("pendCount").textContent = n ? n + (n === 1 ? " alteração não salva" : " alterações não salvas") : "Nada para salvar";
     $("pubBtn").disabled = !n; $("discardBtn").disabled = !n;
   }
   /* Uso do portal: quem entrou, quando e o que mais foi usado (dados do servidor). */
@@ -995,15 +993,16 @@
         '<p class="label">Materiais mais usados</p>' + mats + (rec ? '<p class="label">Atividade recente</p>' + rec : "");
     });
   }
+  // Avisa antes de sair da página com alterações do painel ainda não salvas.
+  window.addEventListener("beforeunload", function (ev) { if (pending()) { ev.preventDefault(); ev.returnValue = ""; } });
   function panelMsg(text, isErr) { var m = $("panelMsg"); m.innerHTML = text; m.classList.toggle("err", !!isErr); m.hidden = !text; }
 
   $("adminBtn").addEventListener("click", function () {
     var pn = $("panel");
     if (!pn.hidden) { pn.hidden = true; return; }
     pn.hidden = false; panelMsg("");
-    try { var t = localStorage.getItem(GH_KEY); if (t) { $("ghToken").value = t; $("ghRemember").checked = true; } } catch (e) {}
     $("panelList").innerHTML = '<p class="label">Carregando acessos…</p>';
-    loadPanel().then(function () { pn.scrollIntoView({ behavior: "smooth", block: "start" }); }, function () { panelMsg("Não foi possível abrir a lista de acessos.", true); });
+    loadPanel().then(function () { pn.scrollIntoView({ behavior: "smooth", block: "start" }); }, function (err) { panelMsg(esc(err.message || "Não foi possível abrir a lista de acessos."), true); });
     carregarUso();
   });
   $("panel").addEventListener("click", function (ev) {
@@ -1017,7 +1016,7 @@
     var u = ADM.users[+b.getAttribute("data-i")], act = b.getAttribute("data-act");
     if (act === "ativo") u.info.ativo = !u.info.ativo;
     if (act === "v3d") u.info.v3d = !u.info.v3d;
-    if (act === "senha") { u.novaSenha = genPass(); panelMsg("Nova senha de <b>" + esc(u.info.nome) + "</b>: <code>" + esc(u.novaSenha) + "</code>\nAnote antes de publicar. A senha antiga para de funcionar quando você publicar."); }
+    if (act === "senha") { u.novaSenha = genPass(); panelMsg("Nova senha de <b>" + esc(u.info.nome) + "</b>: <code>" + esc(u.novaSenha) + "</code>\nAnote antes de publicar. A senha antiga para de funcionar quando você salvar."); }
     if (act === "remover") {
       if (b.getAttribute("data-confirm") !== "1") { b.setAttribute("data-confirm", "1"); b.textContent = "Confirmar remoção"; return; }
       if (u.novo) ADM.users.splice(ADM.users.indexOf(u), 1); else u.removido = true;
@@ -1032,95 +1031,37 @@
     if (NEW_SEL !== "todos" && !NEW_SEL.length) { panelMsg("Escolha pelo menos um clube para o lojista.", true); return; }
     var id = await userId(usuario);
     if (ADM.users.some(function (x) { return !x.removido && x.e.id === id; })) { panelMsg("Já existe um acesso com o usuário <b>" + esc(usuario) + "</b>.", true); return; }
-    var info = { usuario: usuario, nome: nome, papel: "lojista", u: b64(rand(32)), ativo: true, clubes: NEW_SEL, v3d: $("newV3d").checked, api: novoTokenApi() };
+    var info = { usuario: usuario, nome: nome, papel: "lojista", ativo: true, clubes: NEW_SEL, v3d: $("newV3d").checked };
     ADM.users.push({ e: { id: id }, info: info, orig: "", novo: true, novaSenha: senha });
-    panelMsg("Lojista <b>" + esc(nome) + "</b> adicionado.\nUsuário: <code>" + esc(usuario) + "</code> · Senha: <code>" + esc(senha) + "</code>\nAnote os dados e clique em Publicar alterações para liberar o acesso.");
+    panelMsg("Lojista <b>" + esc(nome) + "</b> adicionado.\nUsuário: <code>" + esc(usuario) + "</code> · Senha: <code>" + esc(senha) + "</code>\nAnote os dados e clique em Salvar alterações para liberar o acesso.");
     $("newForm").reset(); NEW_SEL = "todos"; renderPanel();
   });
   $("discardBtn").addEventListener("click", function () { panelMsg(""); loadPanel(); });
 
   // Monta a nova lista de acessos com as mesmas regras de tools/portal.mjs.
-  function novoTokenApi() { return b64(rand(32)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); }
-  async function sha256hex(t) { var h = await crypto.subtle.digest("SHA-256", enc.encode(t)); return Array.prototype.map.call(new Uint8Array(h), function (b) { return b.toString(16).padStart(2, "0"); }).join(""); }
-  // Depois de publicar: cadastra no servidor os tokens dos acessos novos ou alterados e apaga os removidos.
-  async function sincronizarApi(users) {
-    var lista = [], remover = [];
-    for (var i = 0; i < users.length; i++) {
-      var x = users[i];
-      if (x.removido) { if (x.e.id) remover.push(x.e.id); continue; }
-      if (x.info.api && (x.novo || isDirty(x))) lista.push({ id: x.e.id, hash: await sha256hex(x.info.api), papel: x.info.papel, nome: x.info.nome });
-    }
-    if (!lista.length && !remover.length) return true;
-    var r = await apiCall("registrar", { acessos: lista, remover: remover });
-    return !!r;
-  }
-  async function buildAcessos() {
-    var out = [];
-    for (var i = 0; i < ADM.users.length; i++) {
-      var x = ADM.users[i];
-      if (x.removido) continue;
-      if (!isDirty(x)) { out.push(x.e); continue; }
-      var inf = x.info, e = Object.assign({}, x.e);
-      if (x.novaSenha) {
-        var salt = rand(16);
-        var box = await sealBox(await passKey(inf.usuario, x.novaSenha, salt, ITERS), { u: inf.u, nome: inf.nome, papel: inf.papel, usuario: inf.usuario });
-        e.salt = b64(salt); e.iters = ITERS; e.iv = box.iv; e.ct = box.ct;
-      }
-      if (!inf.api) inf.api = novoTokenApi();
-      inf.atualizado = new Date().toISOString().slice(0, 10);
-      e.adm = await sealBox(SESSION.A, inf);
-      if (inf.ativo) {
-        var ids = inf.clubes === "todos" ? Object.keys(SESSION.clubes) : inf.clubes, map = {};
-        ids.forEach(function (id) { var c = SESSION.clubes[id]; if (c) map[c.ref] = c.k; });
-        e.grant = await sealBox(inf.u, { k0: SESSION.k0, todos: inf.clubes === "todos", clubes: map, v3d: !!inf.v3d, api: inf.api });
-      } else e.grant = null;
-      out.push(e);
-    }
-    return { versao: 2, entradas: out };
-  }
-  function utf8b64(str) { return b64(enc.encode(str)); }
   $("pubBtn").addEventListener("click", async function () {
-    var token = $("ghToken").value.trim(), btnP = $("pubBtn");
-    if (!token) { panelMsg("Cole o token do GitHub para publicar. Veja abaixo como gerar.", true); $("ghToken").focus(); return; }
-    try { if ($("ghRemember").checked) localStorage.setItem(GH_KEY, token); else localStorage.removeItem(GH_KEY); } catch (e) {}
-    btnP.disabled = true; btnP.textContent = "Publicando…";
+    var btnP = $("pubBtn"), senhas = $("panelMsg").innerHTML.indexOf("<code>") >= 0 ? $("panelMsg").innerHTML : "";
+    var alt = ADM.users.filter(isDirty).map(function (x) {
+      return { id: x.novo ? undefined : x.e.id, usuario: x.info.usuario, nome: x.info.nome, ativo: x.info.ativo, clubes: x.info.clubes, v3d: !!x.info.v3d,
+        novaSenha: x.novaSenha || undefined, novo: !!x.novo, removido: !!x.removido };
+    });
+    if (!alt.length) return;
+    btnP.disabled = true; btnP.textContent = "Salvando…";
     try {
-      var novo = await buildAcessos();
-      var api = "https://api.github.com/repos/" + DATA.repo + "/contents/" + DATA.arquivoAcessos;
-      var h = { Authorization: "Bearer " + token, Accept: "application/vnd.github+json" };
-      var cur = await fetch(api + "?ref=" + encodeURIComponent(DATA.branch), { headers: h, cache: "no-store" });
-      if (cur.status === 401 || cur.status === 403) throw new Error("O GitHub recusou o token. Confira se ele tem permissão de escrita em Contents no repositório iconyx-lojistas.");
-      if (!cur.ok) throw new Error("Não foi possível ler a lista atual no GitHub (erro " + cur.status + ").");
-      var curJ = await cur.json();
-      var put = await fetch(api, { method: "PUT", headers: h, body: JSON.stringify({
-        message: "Acessos de lojistas atualizados pelo painel (" + pending() + " alterações)", content: utf8b64(JSON.stringify(novo, null, 2) + "\n"), sha: curJ.sha, branch: DATA.branch }) });
-      if (!put.ok) throw new Error(put.status === 409 ? "A lista mudou no GitHub enquanto você editava. Recarregue o painel e refaça as mudanças." : "O GitHub não aceitou a gravação (erro " + put.status + ").");
-      ACESSOS = novo;
-      var apiOk = await sincronizarApi(ADM.users);
-      panelMsg("Alterações publicadas. Em cerca de um minuto elas valem para os lojistas." +
-        (apiOk ? "" : "\nAviso: não deu para registrar os acessos novos no servidor de novidades. Eles entram normalmente; só as novidades e o registro de uso dessas lojas ficam pendentes.") +
-        ($("panelMsg").innerHTML.indexOf("<code>") >= 0 ? "\n" + $("panelMsg").innerHTML : ""));
-      await loadPanelFrom(novo);
+      var j = await adminApi("POST", { alteracoes: alt });
+      usarContas(j.contas);
+      panelMsg((j.erros && j.erros.length ? "Algumas alterações não foram salvas:\n" + j.erros.map(esc).join("\n") : "Alterações salvas. Já valem para os lojistas.") + (senhas ? "\n" + senhas : ""), !!(j.erros && j.erros.length));
     } catch (err) {
-      panelMsg(esc(err.message || "Não foi possível publicar."), true);
-    } finally { btnP.textContent = "Publicar alterações"; renderPanel(); }
+      panelMsg(esc(err.message || "Não foi possível salvar."), true);
+    } finally { btnP.textContent = "Salvar alterações"; renderPanel(); }
   });
-  async function loadPanelFrom(acessos) {
-    var users = [];
-    for (var i = 0; i < acessos.entradas.length; i++) {
-      var e = acessos.entradas[i], info = await openBox(SESSION.A, e.adm);
-      users.push({ e: e, info: info, orig: JSON.stringify(info) });
-    }
-    users.sort(function (a, b) { return (a.info.papel === "admin" ? -1 : 0) - (b.info.papel === "admin" ? -1 : 0) || a.info.nome.localeCompare(b.info.nome); });
-    ADM.users = users;
-  }
 
   /* ---------- Início ---------- */
   setClubVars(null);
   var s = readSession();
-  if (s && s.u && s.id && window.crypto && crypto.subtle) {
-    loadAcessos().then(function () { return entrar(s); }).then(function (r) {
-      if (r.erro) { clearSession(); errEl.textContent = r.erro; uEl.focus(); return; }
+  if (s && s.token && window.crypto && crypto.subtle) {
+    entrar(s).then(function (r) {
+      if (r.erro) { if (!r.rede) clearSession(); errEl.textContent = r.erro; uEl.focus(); return; }
       start(r.sessao, r.conteudo);
     }, function () { clearSession(); uEl.focus(); });
   } else {

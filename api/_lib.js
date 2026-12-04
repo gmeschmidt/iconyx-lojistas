@@ -110,15 +110,6 @@ export async function exigirAdmin(req, res) {
   return c;
 }
 
-// Autenticação da etapa anterior (token de API por acesso): só para a migração única das contas.
-export async function autenticarLegado(req) {
-  const m = /^Bearer ([0-9a-f]{64})\.([A-Za-z0-9_-]{32,})$/.exec(req.headers.authorization || "");
-  if (!m) return null;
-  await schema();
-  const [r] = await sql`select id, papel, nome, hash from acessos_api where id = ${m[1]}`;
-  return r && eqHex(r.hash, sha256(m[2])) ? r : null;
-}
-
 export function corpo(req) {
   if (req.body && typeof req.body === "object") return req.body;
   try { return JSON.parse(req.body || "{}"); } catch { return {}; }
