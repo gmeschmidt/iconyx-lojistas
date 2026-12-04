@@ -235,6 +235,26 @@
   .pill.off { color: #c0362c; border-color: #c0362c; }
   .pill.adm { color: var(--mute); border-color: var(--line); }
   .pills { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+  /* Novidades */
+  .news { margin-top: clamp(28px, 4vw, 44px); border: 1px solid var(--ink); background: var(--surface); padding: 18px 20px; display: grid; gap: 12px; }
+  .news-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px 16px; }
+  .news-head h2 { font-size: clamp(18px, 2vw, 22px); }
+  .news ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+  .news li button { appearance: none; background: none; border: 0; padding: 4px 0; font: 500 15px/1.4 var(--sans); color: var(--ink); cursor: pointer; text-align: left; display: flex; gap: 10px; align-items: baseline; }
+  .news li button:hover b { text-decoration: underline; }
+  .news li .label { white-space: nowrap; }
+  .newtag { display: inline-block; font: 600 10.5px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; background: #f5a623; color: #1a1300; padding: 4px 6px; vertical-align: middle; }
+  .tile { position: relative; }
+  .tile .newtag { position: absolute; top: 10px; left: 10px; z-index: 2; }
+  .club .dot { position: absolute; top: 8px; right: 8px; width: 9px; height: 9px; border-radius: 50%; background: #f5a623; box-shadow: 0 0 0 2px var(--surface); }
+  .ptab .newtag { margin-left: 6px; }
+  /* Uso do portal (admin) */
+  .usage { display: grid; gap: 18px; margin-top: 8px; }
+  .usage table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  .usage th, .usage td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .usage th { font: 500 11px/1.2 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--mute); }
+  .usage td.n { font-variant-numeric: tabular-nums; text-align: right; }
+  .usage .scroll { overflow-x: auto; }
   .pclubs { display: flex; flex-wrap: wrap; gap: 6px; }
   .pclub { appearance: none; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; font: 500 12px/1 var(--sans); color: var(--ink); background: var(--bg); border: 1px solid var(--line); padding: 7px 10px 7px 7px; }
   .pclub img { width: 18px; height: 18px; object-fit: contain; }
@@ -308,7 +328,7 @@
         <div class="err" id="gateErr" role="alert" aria-live="polite"></div>
         <button class="btn btn--ink" type="submit" id="gateBtn">Entrar</button>
       </form>
-      <p class="foot">O acesso é individual de cada loja. Esqueceu a senha? Fale com o seu contato comercial na ICONYX.</p>
+      <p class="foot">O acesso é individual de cada loja. Esqueceu a senha? Fale com o seu contato comercial na ICONYX.<br>Registramos os acessos e os materiais usados para melhorar o portal.</p>
     </div>
   </div>
 </div>
@@ -335,6 +355,7 @@
       <p class="panel-intro">Ative ou desative cada loja, escolha quais clubes ela pode ver e se ela vê as embalagens em 3D. As mudanças só valem para os lojistas depois de <b>Publicar alterações</b>. A publicação leva cerca de um minuto.</p>
       <div id="panelMsg" class="pmsg" role="status" aria-live="polite" hidden></div>
       <div id="panelList" class="plist"></div>
+      <div class="usage" id="usage" hidden></div>
       <form id="newForm" class="pnew" novalidate>
         <p class="label">Novo lojista</p>
         <div class="pnew-row">
@@ -356,6 +377,11 @@
           <p>No GitHub: <b>Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token</b>. Em <b>Repository access</b>, escolha só <b>iconyx-lojistas</b>; em <b>Permissions → Contents</b>, marque <b>Read and write</b>. O token fica só neste navegador e é usado apenas para salvar a lista de acessos.</p>
         </details>
       </div>
+    </section>
+
+    <section class="news" id="news" aria-labelledby="newsHead" hidden>
+      <div class="news-head"><h2 class="wide" id="newsHead">Novidades para a sua loja</h2><button class="quiet" type="button" id="newsAll">Marcar tudo como visto</button></div>
+      <ul id="newsList"></ul>
     </section>
 
     <section class="sec" id="about" aria-labelledby="aboutHead" hidden>
@@ -471,6 +497,7 @@
     try { g = await openBox(sess.u, e.grant); } catch (err) { return { erro: "Este acesso mudou. Entre de novo com o seu usuário e a sua senha." }; }
     // A seção de embalagens em 3D só aparece para quem o admin liberou (o admin sempre vê).
     sess.v3d = !!g.v3d || sess.papel === "admin";
+    sess.api = g.api || null;
     return { sessao: sess, conteudo: await loadContent(g) };
   }
 
@@ -533,7 +560,7 @@
     $("band").innerHTML = (c ? cores : ["#121c47", "#121c47", "#121c47", "#f5a623"]).map(function (x) { return '<i style="background:' + esc(x) + '"></i>'; }).join("");
   }
 
-  function tile(r, kind) {
+  function tile(r, kind, novo) {
     var pic;
     if (r.imagens && r.imagens.length) pic = '<div class="pic ' + (r.alternar ? "swap" : "duo") + '">' + r.imagens.map(function (src, k) { return '<img src="' + esc(src) + '" alt="' + (k ? "Verso" : "Frente") + ' da caixa">'; }).join("") +
       "</div>";
@@ -543,7 +570,7 @@
       pic = '<div class="pic ico' + (kind === "brand" ? " brand" : "") + '">' + ic + "</div>";
     }
     var sub = r.tags && r.tags.length ? r.tags.join(" · ") : (r.descricao || "");
-    var inner = pic + '<div class="meta"><b>' + esc(r.titulo) + "</b>" + (sub ? "<span>" + esc(sub) + "</span>" : "") + "</div>";
+    var inner = (novo ? '<span class="newtag">Novo</span>' : "") + pic + '<div class="meta"><b>' + esc(r.titulo) + "</b>" + (sub ? "<span>" + esc(sub) + "</span>" : "") + "</div>";
     return r.url ? '<a class="tile" href="' + esc(r.url) + '" target="_blank" rel="noopener noreferrer" title="' + esc(r.botao || "Abrir") + ' (abre em nova aba)">' + inner + "</a>"
                  : '<div class="tile off">' + inner + "</div>";
   }
@@ -569,7 +596,7 @@
     $("clubsCount").textContent = CONTENT.clubes.length + (CONTENT.clubes.length === 1 ? " clube liberado" : " clubes liberados");
     $("clubs").innerHTML = CONTENT.clubes.map(function (c) {
       return '<button class="club" type="button" data-id="' + esc(c.id) + '" aria-pressed="' + (!!current && c.id === current.id) + '" style="--sel:' + esc((c.cores || [])[0] || "") + '">' +
-        (c.escudo ? '<img src="' + esc(c.escudo) + '" alt="">' : "") + "<span>" + esc(c.nome) + "</span></button>";
+        (c.escudo ? '<img src="' + esc(c.escudo) + '" alt="">' : "") + "<span>" + esc(c.nome) + "</span>" + (clubTemNovo(c.id) ? '<i class="dot" role="img" aria-label="tem novidade" title="Tem novidade"></i>' : "") + "</button>";
     }).join("");
   }
   function resources(c) {
@@ -593,7 +620,7 @@
     var texts = p.curto && p.longo ? [["Descrição curta", p.curto, "curto"], ["Descrição completa", p.longo, "longo"]] : [["Descrição", p.longo || p.curto || "", p.longo ? "longo" : "curto"]];
     return '<article class="item" data-i="' + i + '">' +
       '<div class="pic">' + (p.imagem ? '<img src="' + esc(p.imagem) + '" alt="' + esc(p.nome) + ' em blocos de montar" loading="lazy">' : "") + "</div>" +
-      '<div class="body">' + (p.categoria && p.nome.toLowerCase().indexOf(p.categoria.toLowerCase()) !== 0 ? '<p class="label">' + esc(p.categoria) + "</p>" : "") + '<h4 class="wide">' + esc(p.nome) + "</h4>" +
+      '<div class="body">' + (p.categoria && p.nome.toLowerCase().indexOf(p.categoria.toLowerCase()) !== 0 ? '<p class="label">' + esc(p.categoria) + "</p>" : "") + '<h4 class="wide">' + esc(p.nome) + (ehNovo(current.id + ":p:" + p.id) ? ' <span class="newtag">Novo</span>' : "") + "</h4>" +
       (spec ? '<dl class="spec">' + spec + "</dl>" : "") +
       texts.map(function (t) {
         return '<div class="txt"><p class="label"><span>' + t[0] + "</span><span>" + num(t[1].length) + ' caracteres</span></p><p data-text="' + t[2] + '">' + esc(t[1]) + "</p></div>";
@@ -622,13 +649,13 @@
     var fotoProd = (prods.filter(function (p) { return p.id === "mascote" && p.imagem; })[0] || prods.filter(function (p) { return p.imagem; })[0] || {}).imagem;
     res = res.map(function (r) { return r.tipo === "imagens" && fotoProd ? Object.assign({}, r, { imagem: fotoProd }) : r; });
     html += '<section class="sec" aria-labelledby="secRes"><div class="sec-head"><h2 class="wide" id="secRes">Para baixar</h2><span class="label">Arquivos oficiais da linha ' + esc(c.nome) + " ICONYX</span></div>" +
-      (res.length ? '<div class="tiles">' + res.map(function (r) { return tile(r); }).join("") + "</div>" : '<div class="empty">Os materiais deste clube estão em preparação.</div>') + "</section>";
+      (res.length ? '<div class="tiles">' + res.map(function (r) { return tile(r, null, ehNovo(c.id + ":r:" + slug(r.titulo))); }).join("") + "</div>" : '<div class="empty">Os materiais deste clube estão em preparação.</div>') + "</section>";
     var m3d = SESSION && SESSION.v3d ? prods.filter(function (p) { return p.modelo3d; }) : [];
     if (m3d.length) {
       var first = m3d.filter(function (p) { return p.id === "estadio-premium"; })[0] || m3d[0];
       html += '<section class="sec" aria-labelledby="sec3d"><div class="sec-head"><h2 class="wide" id="sec3d">Embalagens em 3D</h2><span class="label">' + m3d.length + (m3d.length === 1 ? " caixa" : " caixas") + " · para incorporar no seu site</span></div>" +
         (m3d.length > 1 ? '<div class="ptabs" role="tablist" aria-label="Escolha a caixa">' + m3d.map(function (p) {
-          return '<button type="button" role="tab" class="ptab" data-v3d="' + prods.indexOf(p) + '" aria-selected="' + (p === first) + '">' + esc(p.categoria || p.nome) + "</button>"; }).join("") + "</div>" : "") +
+          return '<button type="button" role="tab" class="ptab" data-v3d="' + prods.indexOf(p) + '" aria-selected="' + (p === first) + '">' + esc(p.categoria || p.nome) + (ehNovo(c.id + ":3d:" + p.id) ? '<span class="newtag">Novo</span>' : "") + "</button>"; }).join("") + "</div>" : "") +
         '<div id="v3dWrap">' + viewerHTML(first, prods.indexOf(first)) + "</div></section>";
     }
     html += '<section class="sec" aria-labelledby="secTxt"><div class="sec-head"><h2 class="wide" id="secTxt">Descrições e fichas</h2><span class="label">' + prods.length + (prods.length === 1 ? " produto" : " produtos") + "</span></div>" +
@@ -707,6 +734,7 @@
     current = id ? CONTENT.clubes.filter(function (x) { return x.id === id; })[0] || null : null;
     setClubVars(current);
     renderClubs(); renderClub();
+    if (current) marcarVistos(naoVistos().filter(function (n) { return n.clube.id === current.id; }).map(function (n) { return n.chave; }));
     if (scroll && current) {
       var t = $("clubSec");
       if (t) t.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
@@ -745,7 +773,14 @@
 
   document.addEventListener("click", function (ev) {
     var cb = ev.target.closest(".club");
-    if (cb) { var cid = cb.getAttribute("data-id"); select(current && current.id === cid ? null : cid, true); return; }
+    if (cb) { var cid = cb.getAttribute("data-id"), abre = !(current && current.id === cid); select(abre ? cid : null, true); if (abre) registrar("clube", cid); return; }
+    var nb = ev.target.closest("[data-news]");
+    if (nb) { select(nb.getAttribute("data-news"), true); registrar("clube", nb.getAttribute("data-news"), "novidades"); return; }
+    if (ev.target.closest("#newsAll")) { marcarVistos(naoVistos().map(function (n) { return n.chave; })); return; }
+    var tl = ev.target.closest("a.tile");
+    if (tl) { var tt = tl.querySelector(".meta b"); registrar("material", tl.closest("#aboutTiles") ? "marca" : current && current.id, tt && tt.textContent); }
+    var dl = ev.target.closest(".v3d a.btn");
+    if (dl && current) { var vi = dl.closest(".v3d"), vp = vi && current.produtos[+vi.getAttribute("data-i")]; registrar("3d", current.id, (vp ? vp.nome + " · " : "") + dl.textContent.trim()); }
     var fb = ev.target.closest("[data-fs]");
     if (fb) { toggleFs(fb.closest(".v3d-stage")); return; }
     var tb = ev.target.closest("[data-v3d]");
@@ -758,10 +793,11 @@
       return;
     }
     var ab = ev.target.closest("[data-copy-about]");
-    if (ab && CONTENT && CONTENT.marca) { copyText(CONTENT.marca.texto, ab, $("aboutText")); return; }
+    if (ab && CONTENT && CONTENT.marca) { copyText(CONTENT.marca.texto, ab, $("aboutText")); registrar("copia", "marca", "Texto institucional"); return; }
     var b = ev.target.closest("[data-copy]");
     if (!b || !current) return;
     var art = b.closest(".item, .v3d"), p = current.produtos[+art.getAttribute("data-i")], what = b.getAttribute("data-copy");
+    registrar(what === "embed" ? "3d" : "copia", current.id, p.nome + " · " + ({ embed: "código para o site", ficha: "ficha técnica", curto: "descrição curta", longo: "descrição" }[what] || what));
     if (what === "embed") { copyText(embedCode(p), b, art.querySelector("[data-code]"), "Código copiado. Cole no HTML da página do produto."); return; }
     if (what === "ficha") copyText(current.nome + " · " + p.nome + "\n" + fichaText(p.ficha), b, art.querySelector("dl"), "Ficha técnica copiada.");
     else copyText(p[what] || "", b, art.querySelector('[data-text="' + what + '"]'));
@@ -782,10 +818,72 @@
     $("panel").hidden = true;
     $("updated").textContent = content.atualizadoEm ? "Conteúdo atualizado em " + fmtDate(content.atualizadoEm) : "";
     renderAbout();
+    iniciarNovidades();
+    registrar("acesso");
     select(CONTENT.clubes.length === 1 ? CONTENT.clubes[0].id : null, false);
     try { history.replaceState(null, "", location.pathname + location.search); } catch (e) {}
     $("gate").hidden = true; $("app").hidden = false;
     window.scrollTo(0, 0);
+  }
+
+  /* ---------- Novidades e registro de uso (funções do servidor em /api) ----------
+     Cada material novo leva "adicionadoEm" (AAAA-MM-DD) no conteúdo. O que o lojista já viu fica no
+     banco (vale em qualquer aparelho) e, como reserva, neste navegador. */
+  var API_ON = location.protocol === "https:" && !/claude/i.test(location.hostname);
+  var NOVO_DIAS = 30, VISTOS = {}, NOVOS = [];
+  function apiCall(path, body) {
+    if (!API_ON || !SESSION || !SESSION.api) return Promise.resolve(null);
+    var h = { Authorization: "Bearer " + SESSION.id + "." + SESSION.api };
+    if (body) h["Content-Type"] = "application/json";
+    return fetch("/api/" + path, { method: body ? "POST" : "GET", headers: h, body: body ? JSON.stringify(body) : undefined, keepalive: !!body, cache: "no-store" })
+      .then(function (r) { return r.ok ? r.json() : null; }, function () { return null; });
+  }
+  function registrar(tipo, clube, alvo) {
+    if (!SESSION || SESSION.papel === "admin") return; // o uso do admin não entra no relatório
+    apiCall("evento", { tipo: tipo, clube: clube || null, alvo: alvo || null });
+  }
+  function slug(s) { return String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""); }
+  function lsKey() { return "iconyx.vistos." + (SESSION ? SESSION.id.slice(0, 16) : ""); }
+  function lerVistosLocal() { try { return JSON.parse(localStorage.getItem(lsKey()) || "{}") || {}; } catch (e) { return {}; } }
+  function salvarVistosLocal() { try { localStorage.setItem(lsKey(), JSON.stringify(VISTOS)); } catch (e) {} }
+  function listarNovidades() {
+    var lim = Date.now() - NOVO_DIAS * 864e5, out = [];
+    function ok(d) { var t = Date.parse(d || ""); return t && t >= lim; }
+    CONTENT.clubes.forEach(function (c) {
+      (c.recursos || []).forEach(function (r) { if (ok(r.adicionadoEm)) out.push({ chave: c.id + ":r:" + slug(r.titulo), clube: c, titulo: r.titulo, data: r.adicionadoEm }); });
+      (c.produtos || []).forEach(function (p) {
+        if (ok(p.adicionadoEm)) out.push({ chave: c.id + ":p:" + p.id, clube: c, titulo: p.nome, data: p.adicionadoEm });
+        if (SESSION.v3d && p.modelo3d && ok(p.modelo3d.adicionadoEm)) out.push({ chave: c.id + ":3d:" + p.id, clube: c, titulo: "Caixa em 3D · " + (p.categoria || p.nome), data: p.modelo3d.adicionadoEm });
+      });
+    });
+    return out.sort(function (a, b) { return a.data < b.data ? 1 : -1; });
+  }
+  function naoVistos() { return NOVOS.filter(function (n) { return !VISTOS[n.chave]; }); }
+  function ehNovo(chave) { return NOVOS.some(function (n) { return n.chave === chave; }) && !VISTOS[chave]; }
+  function clubTemNovo(id) { return naoVistos().some(function (n) { return n.clube.id === id; }); }
+  function renderNovidades() {
+    var l = naoVistos();
+    $("news").hidden = !l.length;
+    $("newsList").innerHTML = l.map(function (n) {
+      return '<li><button type="button" data-news="' + esc(n.clube.id) + '"><span class="newtag">Novo</span><b>' + esc(n.clube.nome) + " · " + esc(n.titulo) + '</b><span class="label">' + fmtDate(n.data) + "</span></button></li>";
+    }).join("");
+  }
+  function marcarVistos(chaves) {
+    chaves = chaves.filter(function (k) { return !VISTOS[k]; });
+    if (!chaves.length) return;
+    chaves.forEach(function (k) { VISTOS[k] = 1; });
+    salvarVistosLocal(); renderNovidades(); renderClubs();
+    apiCall("vistos", { chaves: chaves });
+  }
+  function iniciarNovidades() {
+    VISTOS = lerVistosLocal(); NOVOS = listarNovidades(); renderNovidades();
+    apiCall("vistos").then(function (j) {
+      if (!j || !j.chaves) return;
+      var local = Object.keys(VISTOS).filter(function (k) { return j.chaves.indexOf(k) < 0; });
+      j.chaves.forEach(function (k) { VISTOS[k] = 1; });
+      salvarVistosLocal(); renderNovidades(); renderClubs();
+      if (local.length) apiCall("vistos", { chaves: local }); // leva ao banco o que foi visto antes, neste aparelho
+    });
   }
 
   /* ---------- Tela cheia do 3D ---------- */
@@ -870,6 +968,33 @@
     $("pendCount").textContent = n ? n + (n === 1 ? " alteração não publicada" : " alterações não publicadas") : "Nada para publicar";
     $("pubBtn").disabled = !n; $("discardBtn").disabled = !n;
   }
+  /* Uso do portal: quem entrou, quando e o que mais foi usado (dados do servidor). */
+  function quando(iso) {
+    if (!iso) return "Nunca entrou";
+    var d = new Date(iso), dias = Math.floor((Date.now() - d) / 864e5);
+    var hora = d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+    return dias === 0 ? "Hoje, " + hora : dias === 1 ? "Ontem, " + hora : d.toLocaleDateString("pt-BR") + " (" + dias + " dias)";
+  }
+  var TIPO_NOME = { clube: "Abriu o clube", material: "Abriu material", copia: "Copiou", "3d": "Caixa 3D", acesso: "Entrou" };
+  function carregarUso() {
+    var box = $("usage");
+    if (!API_ON) { box.hidden = true; return; }
+    box.hidden = false; box.innerHTML = '<p class="label">Carregando o uso do portal…</p>';
+    var nomeClube = {}; CONTENT.clubes.forEach(function (c) { nomeClube[c.id] = c.nome; }); nomeClube.marca = "ICONYX";
+    apiCall("uso").then(function (j) {
+      if (!j) { box.innerHTML = '<p class="label">Não foi possível carregar o uso do portal agora.</p>'; return; }
+      var lojas = '<div class="scroll"><table><thead><tr><th>Loja</th><th>Último acesso</th><th class="n">Acessos</th><th class="n">Ações</th></tr></thead><tbody>' +
+        j.lojas.map(function (l) { return "<tr><td>" + esc(l.nome) + "</td><td>" + esc(quando(l.ultimo_acesso)) + '</td><td class="n">' + l.acessos + '</td><td class="n">' + l.acoes + "</td></tr>"; }).join("") + "</tbody></table></div>";
+      var mats = j.materiais.length ? '<div class="scroll"><table><thead><tr><th>Material</th><th>Clube</th><th class="n">Vezes</th><th class="n">Lojas</th></tr></thead><tbody>' +
+        j.materiais.map(function (m) { return "<tr><td>" + esc((TIPO_NOME[m.tipo] || m.tipo) + (m.alvo ? " · " + m.alvo : "")) + "</td><td>" + esc(nomeClube[m.clube] || m.clube || "") + '</td><td class="n">' + m.vezes + '</td><td class="n">' + m.lojas + "</td></tr>"; }).join("") + "</tbody></table></div>"
+        : '<p class="label">Ainda não há uso registrado.</p>';
+      var rec = j.recentes.length ? '<div class="scroll"><table><thead><tr><th>Quando</th><th>Loja</th><th>O quê</th></tr></thead><tbody>' +
+        j.recentes.map(function (e) { return "<tr><td>" + esc(new Date(e.criado).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })) + "</td><td>" + esc(e.nome || "") + "</td><td>" +
+          esc((TIPO_NOME[e.tipo] || e.tipo) + (e.clube && nomeClube[e.clube] ? " · " + nomeClube[e.clube] : "") + (e.alvo ? " · " + e.alvo : "")) + "</td></tr>"; }).join("") + "</tbody></table></div>" : "";
+      box.innerHTML = '<div class="sec-head"><h3 class="wide">Uso do portal</h3><span class="label">Últimos ' + j.dias + " dias</span></div>" + lojas +
+        '<p class="label">Materiais mais usados</p>' + mats + (rec ? '<p class="label">Atividade recente</p>' + rec : "");
+    });
+  }
   function panelMsg(text, isErr) { var m = $("panelMsg"); m.innerHTML = text; m.classList.toggle("err", !!isErr); m.hidden = !text; }
 
   $("adminBtn").addEventListener("click", function () {
@@ -879,6 +1004,7 @@
     try { var t = localStorage.getItem(GH_KEY); if (t) { $("ghToken").value = t; $("ghRemember").checked = true; } } catch (e) {}
     $("panelList").innerHTML = '<p class="label">Carregando acessos…</p>';
     loadPanel().then(function () { pn.scrollIntoView({ behavior: "smooth", block: "start" }); }, function () { panelMsg("Não foi possível abrir a lista de acessos.", true); });
+    carregarUso();
   });
   $("panel").addEventListener("click", function (ev) {
     if (!ADM) return;
@@ -906,7 +1032,7 @@
     if (NEW_SEL !== "todos" && !NEW_SEL.length) { panelMsg("Escolha pelo menos um clube para o lojista.", true); return; }
     var id = await userId(usuario);
     if (ADM.users.some(function (x) { return !x.removido && x.e.id === id; })) { panelMsg("Já existe um acesso com o usuário <b>" + esc(usuario) + "</b>.", true); return; }
-    var info = { usuario: usuario, nome: nome, papel: "lojista", u: b64(rand(32)), ativo: true, clubes: NEW_SEL, v3d: $("newV3d").checked };
+    var info = { usuario: usuario, nome: nome, papel: "lojista", u: b64(rand(32)), ativo: true, clubes: NEW_SEL, v3d: $("newV3d").checked, api: novoTokenApi() };
     ADM.users.push({ e: { id: id }, info: info, orig: "", novo: true, novaSenha: senha });
     panelMsg("Lojista <b>" + esc(nome) + "</b> adicionado.\nUsuário: <code>" + esc(usuario) + "</code> · Senha: <code>" + esc(senha) + "</code>\nAnote os dados e clique em Publicar alterações para liberar o acesso.");
     $("newForm").reset(); NEW_SEL = "todos"; renderPanel();
@@ -914,6 +1040,20 @@
   $("discardBtn").addEventListener("click", function () { panelMsg(""); loadPanel(); });
 
   // Monta a nova lista de acessos com as mesmas regras de tools/portal.mjs.
+  function novoTokenApi() { return b64(rand(32)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); }
+  async function sha256hex(t) { var h = await crypto.subtle.digest("SHA-256", enc.encode(t)); return Array.prototype.map.call(new Uint8Array(h), function (b) { return b.toString(16).padStart(2, "0"); }).join(""); }
+  // Depois de publicar: cadastra no servidor os tokens dos acessos novos ou alterados e apaga os removidos.
+  async function sincronizarApi(users) {
+    var lista = [], remover = [];
+    for (var i = 0; i < users.length; i++) {
+      var x = users[i];
+      if (x.removido) { if (x.e.id) remover.push(x.e.id); continue; }
+      if (x.info.api && (x.novo || isDirty(x))) lista.push({ id: x.e.id, hash: await sha256hex(x.info.api), papel: x.info.papel, nome: x.info.nome });
+    }
+    if (!lista.length && !remover.length) return true;
+    var r = await apiCall("registrar", { acessos: lista, remover: remover });
+    return !!r;
+  }
   async function buildAcessos() {
     var out = [];
     for (var i = 0; i < ADM.users.length; i++) {
@@ -926,12 +1066,13 @@
         var box = await sealBox(await passKey(inf.usuario, x.novaSenha, salt, ITERS), { u: inf.u, nome: inf.nome, papel: inf.papel, usuario: inf.usuario });
         e.salt = b64(salt); e.iters = ITERS; e.iv = box.iv; e.ct = box.ct;
       }
+      if (!inf.api) inf.api = novoTokenApi();
       inf.atualizado = new Date().toISOString().slice(0, 10);
       e.adm = await sealBox(SESSION.A, inf);
       if (inf.ativo) {
         var ids = inf.clubes === "todos" ? Object.keys(SESSION.clubes) : inf.clubes, map = {};
         ids.forEach(function (id) { var c = SESSION.clubes[id]; if (c) map[c.ref] = c.k; });
-        e.grant = await sealBox(inf.u, { k0: SESSION.k0, todos: inf.clubes === "todos", clubes: map, v3d: !!inf.v3d });
+        e.grant = await sealBox(inf.u, { k0: SESSION.k0, todos: inf.clubes === "todos", clubes: map, v3d: !!inf.v3d, api: inf.api });
       } else e.grant = null;
       out.push(e);
     }
@@ -955,7 +1096,10 @@
         message: "Acessos de lojistas atualizados pelo painel (" + pending() + " alterações)", content: utf8b64(JSON.stringify(novo, null, 2) + "\n"), sha: curJ.sha, branch: DATA.branch }) });
       if (!put.ok) throw new Error(put.status === 409 ? "A lista mudou no GitHub enquanto você editava. Recarregue o painel e refaça as mudanças." : "O GitHub não aceitou a gravação (erro " + put.status + ").");
       ACESSOS = novo;
-      panelMsg("Alterações publicadas. Em cerca de um minuto elas valem para os lojistas." + ($("panelMsg").innerHTML.indexOf("<code>") >= 0 ? "\n" + $("panelMsg").innerHTML : ""));
+      var apiOk = await sincronizarApi(ADM.users);
+      panelMsg("Alterações publicadas. Em cerca de um minuto elas valem para os lojistas." +
+        (apiOk ? "" : "\nAviso: não deu para registrar os acessos novos no servidor de novidades. Eles entram normalmente; só as novidades e o registro de uso dessas lojas ficam pendentes.") +
+        ($("panelMsg").innerHTML.indexOf("<code>") >= 0 ? "\n" + $("panelMsg").innerHTML : ""));
       await loadPanelFrom(novo);
     } catch (err) {
       panelMsg(esc(err.message || "Não foi possível publicar."), true);
