@@ -34,3 +34,19 @@ node tools/portal.mjs build         # gera dist/ (Artifact) e public/ (Vercel)
 `dist/index.html` é o arquivo publicado como Artifact. `public/` é a versão para hospedagem estática (Vercel): o `build` também gera `public/index.html`, e o `vercel.json` aponta para essa pasta, sem etapa de build.
 
 As fotos dos produtos ficam em `public/img/<clube>/<produto>.webp` (fotos públicas, já exibidas nas landing pages). Ao publicar como Artifact, essas imagens vão junto como arquivos `img/...`.
+
+## Banco de dados (novidades e registro de uso)
+
+O portal usa um banco Postgres gratuito (Neon, ligado pelo Vercel como `neon-lojistas-iconyx`). As funções ficam em `api/`:
+
+- `GET/POST /api/vistos`: novidades que cada lojista já viu (vale em qualquer aparelho).
+- `POST /api/evento`: registro de uso (acesso, clube aberto, material aberto, cópias, caixas 3D).
+- `GET /api/uso`: relatório do painel de admin (últimos 30 dias).
+- `POST /api/registrar`: cadastro dos tokens de acesso (só o admin).
+- `GET /api/saude`: teste de conexão.
+
+Cada acesso tem um token de API guardado no seu grant cifrado; o banco guarda só o hash. Novos acessos criados
+pelo painel são cadastrados automaticamente ao publicar; pela linha de comando, `node tools/portal.mjs api`.
+
+Material novo: inclua `"adicionadoEm": "AAAA-MM-DD"` no recurso, no produto ou em `modelo3d`. Ele aparece como
+novidade por 30 dias para quem ainda não viu.
