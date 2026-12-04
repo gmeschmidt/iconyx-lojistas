@@ -18,6 +18,7 @@
 //   node tools/portal.mjs desativar|ativar <usuario>
 //   node tools/portal.mjs senha <usuario> [nova]               redefine a senha (gera se omitida)
 //   node tools/portal.mjs remove <usuario>
+//   node tools/portal.mjs api                                  dá token de API a todos e cadastra no servidor (novidades e uso)
 //   node tools/portal.mjs list
 //   node tools/portal.mjs export [saida.json]                  decifra o conteúdo (padrão: conteudo.local.json)
 //   node tools/portal.mjs import [entrada.json]                cifra de novo (cria chave para clube novo)
@@ -28,6 +29,7 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync } from 
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execSync } from "node:child_process";
+import { createHash } from "node:crypto";
 
 const { subtle } = globalThis.crypto;
 const getRandomValues = (a) => globalThis.crypto.getRandomValues(a);
@@ -46,6 +48,8 @@ const unb64 = (s) => new Uint8Array(Buffer.from(s, "base64"));
 const rand = (n) => getRandomValues(new Uint8Array(n));
 const hex = (n) => Buffer.from(rand(n)).toString("hex");
 const newKey = () => b64(rand(32));
+const newApiToken = () => Buffer.from(rand(32)).toString("base64url");
+const API_BASE = process.env.PORTAL_URL || "https://iconyx-lojistas.vercel.app";
 const normUser = (u) => String(u).trim().toLowerCase();
 
 async function userId(user) {
@@ -82,13 +86,15 @@ function genPass() {
 
 // ---------- acessos ----------
 // admin: { A, k0, clubes: { clubeId: { ref, k } } }
-function grantFor(admin, clubes, v3d) {
+function grantFor(admin, clubes, v3d, api) {
   const ids = clubes === "todos" ? Object.keys(admin.clubes) : clubes.filter((id) => admin.clubes[id]);
   const out = {};
   for (const id of ids) out[admin.clubes[id].ref] = admin.clubes[id].k;
-  return { k0: admin.k0, todos: clubes === "todos", clubes: out, v3d: !!v3d };
+  return { k0: admin.k0, todos: clubes === "todos", clubes: out, v3d: !!v3d, api };
 }
-async function buildEntry({ usuario, senha, nome, papel, u, ativo, clubes, v3d, extra }, admin, old) {
+// api: token do acesso para as funções do portal (novidades e registro de uso); fica no adm e no grant.
+async function buildEntry({ usuario, senha, nome, papel, u, ativo, clubes, v3d, api, extra }, admin, old) {
+  api ||= newApiToken();
   const e = old ? { ...old } : { id: await userId(usuario) };
   if (senha) {
     const salt = rand(16);
@@ -97,8 +103,8 @@ async function buildEntry({ usuario, senha, nome, papel, u, ativo, clubes, v3d, 
   }
   // v3d: libera a seção "Embalagens em 3D" (o admin sempre vê)
   if (papel === "admin") v3d = true;
-  e.adm = await seal(admin.A, { usuario: normUser(usuario), nome, papel, u, ativo, clubes, v3d: !!v3d, atualizado: new Date().toISOString().slice(0, 10) });
-  e.grant = ativo ? await seal(u, grantFor(admin, clubes, v3d)) : null;
+  e.adm = await seal(admin.A, { usuario: normUser(usuario), nome, papel, u, ativo, clubes, v3d: !!v3d, api, atualizado: new Date().toISOString().slice(0, 10) });
+  e.grant = ativo ? await seal(u, grantFor(admin, clubes, v3d, api)) : null;
   return e;
 }
 async function adminUnlock(acessos) {
@@ -126,10 +132,21 @@ async function findUser(acessos, admin, usuario) {
 // Regrava a entrada do admin (as chaves de clubes ficam dentro da caixa protegida pela senha dele).
 async function saveAdminEntry(acessos, admin) {
   const info = await open(admin.A, admin.entry.adm);
-  const ne = await buildEntry({ usuario: admin.user, senha: admin.pass, nome: info.nome, papel: "admin", u: admin.u, ativo: true, clubes: "todos",
+  const ne = await buildEntry({ usuario: admin.user, senha: admin.pass, nome: info.nome, papel: "admin", u: admin.u, ativo: true, clubes: "todos", api: info.api,
     extra: { A: admin.A, k0: admin.k0, clubes: admin.clubes } }, admin, admin.entry);
   acessos.entradas = acessos.entradas.map((x) => (x.id === ne.id ? ne : x));
   admin.entry = ne;
+}
+// Cadastra no servidor os tokens de API de todos os acessos (o admin se autentica com o próprio token).
+async function syncApi(acessos, admin) {
+  const users = await readUsers(acessos, admin);
+  const eu = users.find((x) => x.e.id === admin.entry.id);
+  if (!eu || !eu.info.api) throw new Error("O admin ainda não tem token de API. Rode: node tools/portal.mjs api");
+  const lista = users.filter((x) => x.info.api).map(({ e, info }) => ({ id: e.id, hash: createHash("sha256").update(info.api).digest("hex"), papel: info.papel, nome: info.nome }));
+  const r = await fetch(API_BASE + "/api/registrar", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${eu.e.id}.${eu.info.api}` }, body: JSON.stringify({ acessos: lista }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error("O servidor recusou o cadastro dos acessos: " + (j.erro || r.status));
+  return j.cadastrados;
 }
 function parseClubes(s) { return !s || s === "todos" ? "todos" : s.split(",").map((x) => x.trim()).filter(Boolean); }
 
@@ -200,6 +217,7 @@ async function main() {
       const v3d = "3d" in flags;
       acessos.entradas.push(await buildEntry({ usuario: user, senha: pass, nome, papel: "lojista", u: newKey(), ativo: true, clubes, v3d }, admin));
       writeJSON(ACESSOS, acessos);
+      await syncApi(acessos, admin).catch((err) => console.warn("Aviso: " + err.message + " (rode depois: node tools/portal.mjs api)"));
       console.log(`Lojista cadastrado\n  loja:    ${nome}\n  usuário: ${normUser(user)}\n  senha:   ${pass}\n  clubes:  ${clubes === "todos" ? "todos" : clubes.join(", ")}\n  3D:      ${v3d ? "liberado" : "escondido"}`);
       break;
     }
@@ -224,6 +242,25 @@ async function main() {
       console.log(`${info.usuario}: ${info.ativo ? "ativo" : "desativado"} · clubes: ${info.clubes === "todos" ? "todos" : info.clubes.join(", ")} · 3D: ${info.v3d ? "sim" : "não"}${senha ? " · nova senha: " + senha : ""}`);
       break;
     }
+    case "api": {
+      // Dá um token de API a quem ainda não tem e cadastra todos no servidor.
+      const acessos = readJSON(ACESSOS);
+      const admin = await adminUnlock(acessos);
+      let novos = 0;
+      for (const { e, info } of await readUsers(acessos, admin)) {
+        if (info.api) continue;
+        novos++;
+        if (info.papel === "admin") { admin.entry = e; continue; }
+        const ne = await buildEntry({ ...info }, admin, e);
+        acessos.entradas = acessos.entradas.map((x) => (x.id === e.id ? ne : x));
+      }
+      const meu = await open(admin.A, admin.entry.adm);
+      if (!meu.api) await saveAdminEntry(acessos, admin);
+      writeJSON(ACESSOS, acessos);
+      if (a[0] === "--local") { console.log(novos + " acessos receberam token (sem cadastrar no servidor)."); break; }
+      console.log(novos + " acessos receberam token; cadastrados no servidor: " + (await syncApi(acessos, admin)));
+      break;
+    }
     case "remove": {
       const acessos = readJSON(ACESSOS);
       const admin = await adminUnlock(acessos);
@@ -231,6 +268,9 @@ async function main() {
       if (info.papel === "admin") throw new Error("Não dá para remover o admin.");
       acessos.entradas = acessos.entradas.filter((x) => x.id !== e.id);
       writeJSON(ACESSOS, acessos);
+      const eu = (await readUsers(acessos, admin)).find((x) => x.e.id === admin.entry.id);
+      if (eu && eu.info.api) await fetch(API_BASE + "/api/registrar", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${eu.e.id}.${eu.info.api}` },
+        body: JSON.stringify({ remover: [e.id] }) }).catch(() => {});
       console.log("Acesso removido:", info.usuario);
       break;
     }
