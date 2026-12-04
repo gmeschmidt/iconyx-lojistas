@@ -981,7 +981,7 @@
   }
   /* Uso do portal: quem entrou, quando e o que mais foi usado (dados do servidor). */
   function quando(iso) {
-    if (!iso) return "Nunca entrou";
+    if (!iso) return "Sem acesso registrado";
     var d = new Date(iso), dias = Math.floor((Date.now() - d) / 864e5);
     var hora = d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
     return dias === 0 ? "Hoje, " + hora : dias === 1 ? "Ontem, " + hora : d.toLocaleDateString("pt-BR") + " (" + dias + " dias)";
@@ -1002,7 +1002,7 @@
       var rec = j.recentes.length ? '<div class="scroll"><table><thead><tr><th>Quando</th><th>Loja</th><th>O quê</th></tr></thead><tbody>' +
         j.recentes.map(function (e) { return "<tr><td>" + esc(new Date(e.criado).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })) + "</td><td>" + esc(e.nome || "") + "</td><td>" +
           esc((TIPO_NOME[e.tipo] || e.tipo) + (e.clube && nomeClube[e.clube] ? " · " + nomeClube[e.clube] : "") + (e.alvo ? " · " + e.alvo : "")) + "</td></tr>"; }).join("") + "</tbody></table></div>" : "";
-      box.innerHTML = '<div class="sec-head"><h3 class="wide">Uso do portal</h3><span class="label">Últimos ' + j.dias + " dias</span></div>" + lojas +
+      box.innerHTML = '<div class="sec-head"><h3 class="wide">Uso do portal</h3><span class="label">Últimos ' + j.dias + " dias · registro desde 04/12/2026</span></div>" + lojas +
         '<p class="label">Materiais mais usados</p>' + mats + (rec ? '<p class="label">Atividade recente</p>' + rec : "");
     });
   }
