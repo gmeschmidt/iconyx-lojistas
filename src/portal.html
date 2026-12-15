@@ -169,6 +169,11 @@
   .item { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); background: var(--surface); border: 1px solid var(--line); min-width: 0; }
   .item .pic { background: var(--plinth); display: grid; place-items: center; padding: clamp(20px, 3vw, 36px); min-height: 280px; }
   .item .pic img { max-width: 100%; max-height: 380px; object-fit: contain; filter: drop-shadow(0 18px 18px rgba(0, 0, 0, .2)); }
+  /* Vídeo do produto (vertical, em loop, sem som) no lugar da foto */
+  .item .pic.vid { padding: 0; background: #e9e9e7; }
+  .item .pic video { display: block; width: 100%; height: 100%; max-height: 560px; object-fit: contain; background: #e9e9e7; }
+  .item .pic .vtag { position: absolute; left: 12px; top: 12px; font: 500 10.5px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; background: rgba(17,22,20,.78); color: #fff; padding: 5px 7px; }
+  .item .pic.vid { position: relative; }
   .item .body { padding: clamp(20px, 2.6vw, 30px); display: grid; gap: 14px; align-content: start; min-width: 0; }
   .item h4 { font-size: clamp(24px, 2.6vw, 30px); line-height: 1; }
   dl.spec { display: flex; flex-wrap: wrap; gap: 10px 24px; margin: 0; padding: 12px 0; border-block: 1px solid var(--line); }
@@ -610,14 +615,17 @@
       .filter(function (x) { return x[1]; }).map(function (x) { return "<div><dt>" + x[0] + "</dt><dd>" + esc(x[1]) + "</dd></div>"; }).join("");
     var texts = p.curto && p.longo ? [["Descrição curta", p.curto, "curto"], ["Descrição completa", p.longo, "longo"]] : [["Descrição", p.longo || p.curto || "", p.longo ? "longo" : "curto"]];
     return '<article class="item" data-i="' + i + '">' +
-      '<div class="pic">' + (p.imagem ? '<img src="' + esc(p.imagem) + '" alt="' + esc(p.nome) + ' em blocos de montar" loading="lazy">' : "") + "</div>" +
+      (p.video && p.video.arquivo
+        ? '<div class="pic vid"><video muted loop playsinline preload="none" aria-label="' + esc(p.nome) + ' girando em vídeo"' + (p.imagem ? ' poster="' + esc(p.imagem) + '"' : "") + ' data-midia="' + esc(p.video.arquivo) + '"></video><span class="vtag">Vídeo</span></div>'
+        : '<div class="pic">' + (p.imagem ? '<img src="' + esc(p.imagem) + '" alt="' + esc(p.nome) + ' em blocos de montar" loading="lazy">' : "") + "</div>") +
       '<div class="body">' + (p.categoria && p.nome.toLowerCase().indexOf(p.categoria.toLowerCase()) !== 0 ? '<p class="label">' + esc(p.categoria) + "</p>" : "") + '<h4 class="wide">' + esc(p.nome) + (ehNovo(current.id + ":p:" + p.id) ? ' <span class="newtag">Novo</span>' : "") + "</h4>" +
       (spec ? '<dl class="spec">' + spec + "</dl>" : "") +
       texts.map(function (t) {
         return '<div class="txt"><p class="label"><span>' + t[0] + "</span><span>" + num(t[1].length) + ' caracteres</span></p><p data-text="' + t[2] + '">' + esc(t[1]) + "</p></div>";
       }).join("") +
       '<div class="acts">' + texts.map(function (t) { return '<button class="btn btn--ink" type="button" data-copy="' + t[2] + '">' + ICON_COPY + "Copiar " + (texts.length > 1 ? t[0].toLowerCase() : "descrição") + "</button>"; }).join("") +
-      (spec ? '<button class="btn btn--line" type="button" data-copy="ficha">' + ICON_COPY + "Copiar ficha técnica</button>" : "") + "</div>" +
+      (spec ? '<button class="btn btn--line" type="button" data-copy="ficha">' + ICON_COPY + "Copiar ficha técnica</button>" : "") +
+      (p.video && p.video.download ? '<button class="btn btn--line" type="button" data-baixar="' + esc(p.video.download) + '">' + ICON_PLAY + "Baixar vídeo (MP4)</button>" : "") + "</div>" +
       "</div></article>";
   }
   function renderClub() {
@@ -653,6 +661,7 @@
       (prods.length ? '<div class="items">' + prods.map(itemHTML).join("") + "</div>" : '<div class="empty">Os textos deste clube estão em preparação.</div>') + "</section>";
     el.innerHTML = html;
     if (m3d.length) { loadViewer(); fixArtifactModels(); }
+    carregarVideos();
   }
   function fixArtifactModels() {
     // No Artifact o .glb não é servido: carrega a cópia em JSON e entrega ao visualizador como blob.
@@ -783,6 +792,8 @@
       fixArtifactModels();
       return;
     }
+    var bx = ev.target.closest("[data-baixar]");
+    if (bx) { baixarMidia(bx); return; }
     var ab = ev.target.closest("[data-copy-about]");
     if (ab && CONTENT && CONTENT.marca) { copyText(CONTENT.marca.texto, ab, $("aboutText")); registrar("copia", "marca", "Texto institucional"); return; }
     var b = ev.target.closest("[data-copy]");
@@ -845,6 +856,7 @@
       (c.recursos || []).forEach(function (r) { if (ok(r.adicionadoEm)) out.push({ chave: c.id + ":r:" + slug(r.titulo), clube: c, titulo: r.titulo, data: r.adicionadoEm }); });
       (c.produtos || []).forEach(function (p) {
         if (ok(p.adicionadoEm)) out.push({ chave: c.id + ":p:" + p.id, clube: c, titulo: p.nome, data: p.adicionadoEm });
+        if (p.video && ok(p.video.adicionadoEm)) out.push({ chave: c.id + ":v:" + p.id, clube: c, titulo: "Vídeo do produto · " + (p.categoria || p.nome), data: p.video.adicionadoEm });
         if (SESSION.v3d && p.modelo3d && ok(p.modelo3d.adicionadoEm)) out.push({ chave: c.id + ":3d:" + p.id, clube: c, titulo: "Caixa em 3D · " + (p.categoria || p.nome), data: p.modelo3d.adicionadoEm });
       });
     });
@@ -875,6 +887,39 @@
       j.chaves.forEach(function (k) { VISTOS[k] = 1; });
       salvarVistosLocal(); renderNovidades(); renderClubs();
       if (local.length) apiCall("vistos", { chaves: local }); // leva ao banco o que foi visto antes, neste aparelho
+    });
+  }
+
+  /* ---------- Vídeos dos produtos (Blob privado: o servidor entrega um link temporário) ---------- */
+  function linkMidia(caminho, baixar) {
+    if (!SESSION || !SESSION.token) return Promise.resolve(null);
+    return fetch("/api/midia?caminho=" + encodeURIComponent(caminho) + (baixar ? "&baixar=1" : ""), { headers: { Authorization: "Bearer " + SESSION.token }, cache: "no-store" })
+      .then(function (r) { return r.ok ? r.json() : null; }, function () { return null; }).then(function (j) { return j && j.url; });
+  }
+  var vidObs = "IntersectionObserver" in window ? new IntersectionObserver(function (es) {
+    es.forEach(function (e) {
+      var v = e.target;
+      if (!e.isIntersecting) { if (!v.paused) v.pause(); return; }
+      if (v.getAttribute("src")) { v.play().catch(function () {}); return; }
+      if (v.dataset.carregando) return;
+      v.dataset.carregando = "1";
+      linkMidia(v.getAttribute("data-midia")).then(function (u) { if (!u) return; v.src = u; v.play().catch(function () {}); });
+    });
+  }, { rootMargin: "200px 0px" }) : null;
+  function carregarVideos() {
+    document.querySelectorAll("#club video[data-midia]").forEach(function (v) {
+      if (vidObs) vidObs.observe(v);
+      else linkMidia(v.getAttribute("data-midia")).then(function (u) { if (u) { v.src = u; v.autoplay = true; } });
+    });
+  }
+  function baixarMidia(btn) {
+    var art = btn.closest(".item"), p = current && art ? current.produtos[+art.getAttribute("data-i")] : null;
+    btn.disabled = true;
+    linkMidia(btn.getAttribute("data-baixar"), true).then(function (u) {
+      btn.disabled = false;
+      if (!u) { toast("Não foi possível baixar o vídeo agora. Tente de novo.", true); return; }
+      registrar("material", current && current.id, (p ? p.nome + " · " : "") + "vídeo (download)");
+      var a = document.createElement("a"); a.href = u; a.rel = "noopener"; document.body.appendChild(a); a.click(); a.remove();
     });
   }
 
