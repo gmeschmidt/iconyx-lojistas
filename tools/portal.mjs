@@ -17,6 +17,8 @@
 //   node tools/portal.mjs remove <usuario>
 //   node tools/portal.mjs export [saida.json]                  decifra o conteúdo (padrão: conteudo.local.json)
 //   node tools/portal.mjs import [entrada.json]                cifra de novo (clube novo ganha chave no banco)
+//   node tools/portal.mjs enviar <arquivo> <caminho-no-blob>   envia um arquivo ao Blob privado (ex.: videos/sao-paulo/mascote.mp4)
+//   node tools/portal.mjs apagar <caminho-no-blob>              apaga um arquivo do Blob
 //   node tools/portal.mjs build                                gera dist/ e public/ (não precisa de senha)
 
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
@@ -172,6 +174,29 @@ async function main() {
       console.log("Conteúdo cifrado em dados/conteudo.enc.json");
       break;
     }
+    case "enviar": {
+      const [arquivo, caminho] = a;
+      if (!arquivo || !caminho) throw new Error("Uso: node tools/portal.mjs enviar <arquivo> <caminho-no-blob>");
+      const ext = arquivo.split(".").pop().toLowerCase();
+      const tipo = { mp4: "video/mp4", webm: "video/webm", webp: "image/webp", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", glb: "model/gltf-binary", usdz: "model/vnd.usdz+zip" }[ext];
+      if (!tipo) throw new Error("Tipo de arquivo não suportado: ." + ext);
+      const dados = readFileSync(arquivo);
+      const admin = await entrarAdmin();
+      const { url } = await api("admin/envio", { token: admin.token, method: "POST", body: { caminho, tipo, tamanho: dados.length } });
+      const r = await fetch(url, { method: "PUT", headers: { "Content-Type": tipo, "x-content-type": tipo, "x-vercel-blob-access": "private", "x-api-version": "12" }, body: dados });
+      await sair(admin);
+      if (!r.ok) throw new Error("O Blob recusou o envio (" + r.status + "): " + (await r.text()).slice(0, 200));
+      console.log(`Enviado: ${caminho} (${(dados.length / 1048576).toFixed(1)} MB)`);
+      break;
+    }
+    case "apagar": {
+      if (!a[0]) throw new Error("Uso: node tools/portal.mjs apagar <caminho-no-blob>");
+      const admin = await entrarAdmin();
+      await api("admin/envio", { token: admin.token, method: "POST", body: { caminho: a[0], apagar: true } });
+      await sair(admin);
+      console.log("Apagado:", a[0]);
+      break;
+    }
     case "build": {
       const tpl = readFileSync(P("src", "portal.html"), "utf8");
       const logo = "data:image/png;base64," + readFileSync(P("src", "logo.png")).toString("base64");
@@ -214,7 +239,7 @@ async function main() {
       break;
     }
     default:
-      console.log(readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 21).join("\n"));
+      console.log(readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 23).join("\n"));
   }
 }
 main().catch((e) => { console.error("Erro:", e.message); process.exit(1); });
