@@ -3,7 +3,7 @@ import { neon } from "@neondatabase/serverless";
 
 export default async function handler(req, res) {
   res.setHeader("Cache-Control", "no-store");
-  const nomes = Object.keys(process.env).filter((k) => /^(DATABASE|POSTGRES|PG|NEON)/.test(k)).sort();
+  const nomes = Object.keys(process.env).filter((k) => /^(DATABASE|POSTGRES|PG|NEON|BLOB)/.test(k)).sort();
   const url = process.env.DATABASE_URL || process.env.POSTGRES_URL;
   if (!url) return res.status(500).json({ ok: false, erro: "sem variável de conexão", variaveis: nomes });
   try {
